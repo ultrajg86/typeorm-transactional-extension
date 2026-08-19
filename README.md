@@ -298,19 +298,25 @@ This library also provides custom extensions for TypeORM's `Repository` to simpl
 
 ### Extended Repository Methods
 
-1. **`insertOrFail`**  
+1. **`save(entity, { viaEntity: true })`**  
+   Runs `create` before `save`, so entity lifecycle hooks (e.g. `@BeforeInsert`/`@BeforeUpdate`) always fire, even when saving a plain object instead of an entity instance.
+
+2. **`update(criteria, partialEntity, { viaEntity: true })`**  
+   Loads the entity, merges the partial data onto it and saves it, so entity lifecycle hooks (e.g. `@BeforeUpdate`) always fire, unlike the query-builder based `update`. Returns the updated entity instead of an `UpdateResult`.
+
+3. **`insertOrFail`**  
    Inserts an entity and throws an error if no identifiers are returned.
 
-2. **`updateOrFail`**  
+4. **`updateOrFail`**  
    Updates an entity and throws an error if no rows are affected.
 
-3. **`deleteOrFail`**  
+5. **`deleteOrFail`**  
    Deletes an entity and throws an error if no rows are affected.
 
-4. **`updateAndReturn`**  
+6. **`updateAndReturn`**  
    Updates an entity and returns the updated entity. Throws an error if no rows are affected or the entity is not found.
 
-5. **`deleteAndReturnOld`**  
+7. **`deleteAndReturnOld`**  
    Deletes an entity and returns the entity as it was before deletion. Throws an error if no rows are affected or the entity is not found.
 
 ### Usage
@@ -325,6 +331,14 @@ import { MyEntity } from './entities/my-entity';
 
 export class MyService {
   constructor(private readonly repository: Repository<MyEntity>) {}
+
+  async createAndSaveEntity(data: Partial<MyEntity>): Promise<MyEntity> {
+    return this.repository.save(data, { viaEntity: true });
+  }
+
+  async updateAndSaveEntity(id: number, data: Partial<MyEntity>): Promise<MyEntity> {
+    return this.repository.update({ id }, data, { viaEntity: true });
+  }
 
   async createEntity(data: Partial<MyEntity>): Promise<number> {
     return this.repository.insertOrFail(data);
@@ -349,6 +363,34 @@ export class MyService {
 ```
 
 ### Method Details
+
+#### `save(entity, { viaEntity: true })`
+Passes the given plain object through `create` before saving it. This guarantees that entity lifecycle hooks like `@BeforeInsert`/`@BeforeUpdate` run, which is otherwise not the case when calling `save` directly with a plain object. Supports both single entities and arrays, and can be combined with the native `SaveOptions` (`reload`, `chunk`, ...).
+
+```typescript
+// Without viaEntity: @BeforeInsert/@BeforeUpdate hooks won't run because the
+// plain object is not an instance of the entity class.
+await repository.save({ userPw: 'plain-text' });
+
+// With viaEntity: the object is turned into a real entity instance first,
+// so hooks like password hashing run automatically.
+const user = await repository.save({ userPw: 'plain-text' }, { viaEntity: true });
+
+// Also supports arrays.
+const users = await repository.save([{ userPw: 'a' }, { userPw: 'b' }], { viaEntity: true });
+```
+
+#### `update(criteria, partialEntity, { viaEntity: true })`
+Loads the entity matching `criteria`, merges `partialEntity` onto the loaded instance and saves it, returning the updated entity. Because the entity being saved is a real instance (not a raw SQL update), `@BeforeUpdate` and similar hooks run. Throws if the entity is not found. When `viaEntity` is omitted, `update` keeps its native behavior and return type (`UpdateResult`).
+
+```typescript
+// Without viaEntity: `update` issues a raw SQL UPDATE, so @BeforeUpdate never runs.
+await repository.update({ id }, { userPw: 'plain-text' });
+
+// With viaEntity: the entity is loaded, merged and saved, so hooks like
+// password hashing run automatically.
+const user = await repository.update({ id }, { userPw: 'plain-text' }, { viaEntity: true });
+```
 
 #### `insertOrFail`
 Inserts an entity and ensures that the operation returns identifiers. If no identifiers are returned, an error is thrown.

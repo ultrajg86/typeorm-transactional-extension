@@ -14,6 +14,7 @@ import {
 
 import { User } from './entities/User.entity';
 import { Counter } from './entities/Counter.entity';
+import { Account } from './entities/Account.entity';
 
 import { UserRepository } from './repositories/user.repository';
 import { extendUserRepository } from './repositories/extend-user-repository';
@@ -27,7 +28,7 @@ const dataSource: DataSource = new DataSource({
   username: 'postgres',
   password: 'postgres',
   database: 'test',
-  entities: [User, Counter],
+  entities: [User, Counter, Account],
   synchronize: true,
 });
 
@@ -48,6 +49,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await dataSource.createEntityManager().clear(User);
   await dataSource.createEntityManager().clear(Counter);
+  await dataSource.createEntityManager().clear(Account);
 
   await dataSource.destroy();
 });
@@ -636,10 +638,73 @@ describe('Transactional', () => {
 describe('Repository Extensions', () => {
   let userRepository: Repository<User>;
   let counterRepository: Repository<Counter>;
+  let accountRepository: Repository<Account>;
 
   beforeAll(async () => {
     userRepository = dataSource.getRepository(User);
     counterRepository = dataSource.getRepository(Counter);
+    accountRepository = dataSource.getRepository(Account);
+  });
+
+  afterEach(async () => {
+    await dataSource.createEntityManager().clear(Account);
+  });
+
+  describe('save({ viaEntity: true })', () => {
+    it('does not run entity lifecycle hooks when saving a plain object directly', async () => {
+      const saved = await accountRepository.save({ email: 'plain@test.com', password: 'secret' });
+      expect(saved.password).toBe('secret');
+    });
+
+    it('runs entity lifecycle hooks (e.g. @BeforeInsert) for a plain object', async () => {
+      const saved = await accountRepository.save(
+        { email: 'hooked@test.com', password: 'secret' },
+        { viaEntity: true },
+      );
+      expect(saved.password).toBe('hashed:secret');
+    });
+
+    it('runs entity lifecycle hooks for an array of plain objects', async () => {
+      const saved = await accountRepository.save(
+        [
+          { email: 'one@test.com', password: 'secret1' },
+          { email: 'two@test.com', password: 'secret2' },
+        ],
+        { viaEntity: true },
+      );
+      expect(saved.map((account) => account.password)).toEqual(['hashed:secret1', 'hashed:secret2']);
+    });
+  });
+
+  describe('update({ viaEntity: true })', () => {
+    it('does not run entity lifecycle hooks when updating via update()', async () => {
+      const created = await accountRepository.save(
+        { email: 'update-plain@test.com', password: 'secret' },
+        { viaEntity: true },
+      );
+      await accountRepository.update({ id: created.id }, { password: 'secret2' });
+      const reloaded = await accountRepository.findOneBy({ id: created.id });
+      expect(reloaded?.password).toBe('secret2');
+    });
+
+    it('runs entity lifecycle hooks (e.g. @BeforeUpdate) when updating', async () => {
+      const created = await accountRepository.save(
+        { email: 'update-hooked@test.com', password: 'secret' },
+        { viaEntity: true },
+      );
+      const updated = await accountRepository.update(
+        { id: created.id },
+        { password: 'secret2' },
+        { viaEntity: true },
+      );
+      expect(updated.password).toBe('hashed:secret2');
+    });
+
+    it('throws an error if the entity is not found', async () => {
+      await expect(
+        accountRepository.update({ id: -1 }, { password: 'secret2' }, { viaEntity: true }),
+      ).rejects.toThrow('Entity not found for update.');
+    });
   });
 
   describe('insertOrFail', () => {
